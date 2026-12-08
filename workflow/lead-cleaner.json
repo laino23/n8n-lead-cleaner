@@ -1,0 +1,69 @@
+{
+  "name": "Lead Cleaner - normalizza, deduplica, score",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "b0000000-0000-4000-8000-000000000001",
+      "name": "Avvio manuale",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [\n  { company: '  ACME  srl ', city: 'bologna', sector: 'Meccanica', website: 'www.acme.it', email: 'INFO@acme.it', phone: '051 123456', hiring: 'sì', source: 'OSM' },\n  { company: 'acme srl', city: 'Bologna', sector: 'meccanica', website: '', email: 'info@acme.it', phone: '', source: 'Indeed' },\n  { company: 'Bar Rossi', city: 'modena', sector: 'bar', website: '', email: 'barrossi@gmail.com', phone: '0039 059 999' },\n  { company: 'Ceramiche Sole', city: 'sassuolo', sector: 'ceramica', website: 'https://ceramichesole.com/contatti', email: 'bad-email', phone: '' },\n].map(json => ({ json }));"
+      },
+      "id": "b0000000-0000-4000-8000-000000000002",
+      "name": "Lead di esempio",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code node (\"Run Once for All Items\")\n// Normalizza, deduplica e assegna uno score ai lead.\nconst FREE = ['gmail.com','yahoo.com','yahoo.it','hotmail.com','hotmail.it','outlook.com','libero.it','virgilio.it','icloud.com','tiscali.it'];\nconst TARGET = ['manifattur','logistic','meccanic','alimentar','ceramic','packaging','automotive','commercio'];\n\nconst clean = s => (s ?? '').toString().trim().replace(/\\s+/g, ' ');\nconst title = s => clean(s).toLowerCase().replace(/(^|[\\s'-])\\p{L}/gu, m => m.toUpperCase());\nconst domainOf = url => {\n  const u = clean(url).toLowerCase();\n  if (!u) return '';\n  try { return new URL(u.startsWith('http') ? u : 'https://' + u).hostname.replace(/^www\\./, ''); }\n  catch { return ''; }\n};\nconst phone = p => {\n  let d = clean(p).replace(/[^\\d+]/g, '');\n  if (!d) return '';\n  if (d.startsWith('00')) d = '+' + d.slice(2);\n  if (!d.startsWith('+')) d = '+39' + d;\n  return d;\n};\n\nconst seen = new Map();\nconst out = [];\nfor (const { json: r } of $input.all()) {\n  const email = clean(r.email).toLowerCase();\n  const emailOk = /^[^\\s@]+@[^\\s@]+\\.[a-z]{2,}$/.test(email);\n  const emailDomain = emailOk ? email.split('@')[1] : '';\n  const domain = domainOf(r.website) || (FREE.includes(emailDomain) ? '' : emailDomain);\n  const lead = {\n    azienda: title(r.company),\n    citta: title(r.city),\n    settore: clean(r.sector).toLowerCase(),\n    sito: domain ? 'https://' + domain : '',\n    email: emailOk ? email : '',\n    telefono: phone(r.phone),\n    fonte: clean(r.source) || 'sconosciuta',\n  };\n  const key = domain || lead.email || (lead.azienda + '|' + lead.citta).toLowerCase();\n  if (!key || key === '|') continue;\n\n  let score = 0; const motivi = [];\n  if (lead.sito) { score += 15; motivi.push('sito'); }\n  if (lead.email && domain && lead.email.endsWith('@' + domain)) { score += 15; motivi.push('email aziendale'); }\n  else if (lead.email) { score += 5; motivi.push('email generica'); }\n  if (lead.telefono) { score += 10; motivi.push('telefono'); }\n  if (TARGET.some(t => lead.settore.includes(t))) { score += 20; motivi.push('settore target'); }\n  if (/^(si|sì|yes|true|1)$/i.test(clean(r.hiring))) { score += 40; motivi.push('cerca personale'); }\n  lead.score = Math.min(score, 100);\n  lead.motivi = motivi.join(', ');\n  lead.priorita = score >= 60 ? 'alta' : score >= 35 ? 'media' : 'bassa';\n\n  if (seen.has(key)) {\n    const prev = seen.get(key);\n    for (const k of Object.keys(lead)) if (!prev[k] && lead[k]) prev[k] = lead[k];\n    prev.duplicati = (prev.duplicati || 1) + 1;\n    continue;\n  }\n  seen.set(key, lead); out.push(lead);\n}\nout.sort((a, b) => b.score - a.score);\nreturn out.map(json => ({ json }));\n"
+      },
+      "id": "b0000000-0000-4000-8000-000000000003",
+      "name": "Normalizza + Dedup + Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Avvio manuale": {
+      "main": [
+        [
+          {
+            "node": "Lead di esempio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead di esempio": {
+      "main": [
+        [
+          {
+            "node": "Normalizza + Dedup + Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
